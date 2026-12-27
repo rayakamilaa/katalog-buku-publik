@@ -1,10 +1,12 @@
 package com.kelompok.katalogbukupublik.data.repository
 
+import com.kelompok.katalogbukupublik.data.model.BarcodeSearchResult
 import com.kelompok.katalogbukupublik.data.model.Book
 import com.kelompok.katalogbukupublik.data.model.BookDetail
 import com.kelompok.katalogbukupublik.data.model.EditionResponse
 import com.kelompok.katalogbukupublik.data.model.WorkResponse
 import com.kelompok.katalogbukupublik.data.remote.RetrofitClient
+import com.kelompok.katalogbukupublik.util.IsbnValidator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -13,6 +15,9 @@ class BookRepository {
 
     private val api = RetrofitClient.instance
 
+    /**
+     * Mencari buku berdasarkan kata kunci/judul (query 'q').
+     */
     suspend fun searchBooks(query: String): Result<List<Book>> {
         if (query.isBlank()) {
             return Result.failure(
@@ -28,6 +33,124 @@ class BookRepository {
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    /**
+     * Mencari buku berdasarkan nomor ISBN (query 'isbn').
+     * Melakukan validasi dan normalisasi ISBN terlebih dahulu.
+     */
+    suspend fun searchBooksByIsbn(isbn: String): Result<List<Book>> {
+        val cleanIsbn = IsbnValidator.normalize(isbn)
+        if (cleanIsbn.isBlank()) {
+            return Result.failure(
+                IllegalArgumentException("ISBN tidak boleh kosong")
+            )
+        }
+
+        if (!IsbnValidator.isValid(cleanIsbn)) {
+            return Result.failure(
+                IllegalArgumentException("Format ISBN '$isbn' tidak valid")
+            )
+        }
+
+        return try {
+            val response = api.searchBooksByIsbn(cleanIsbn)
+            Result.success(response.books)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Memproses hasil pembacaan mentah dari kamera/barcode scanner.
+     * Mengembalikan [BarcodeSearchResult] yang membedakan:
+     * - InvalidIsbn: barcode mentah bukan ISBN-10/ISBN-13.
+     * - Success: buku ditemukan dan detail lengkap berhasil diambil.
+     * - NotFound: ISBN valid tapi buku tidak terdaftar di Open Library atau tidak cocok.
+     * - Error: terjadi kesalahan jaringan/API.
+     */
+    suspend fun processBarcodeScan(rawBarcode: String): BarcodeSearchResult {
+        val cleanIsbn = IsbnValidator.normalize(rawBarcode)
+        if (!IsbnValidator.isValid(cleanIsbn)) {
+            return BarcodeSearchResult.InvalidIsbn(
+                rawBarcode = rawBarcode,
+                message = "Barcode '$rawBarcode' bukan merupakan nomor ISBN buku yang valid."
+            )
+        }
+
+        return try {
+            val searchResult = searchBooksByIsbn(cleanIsbn)
+            searchResult.fold(
+                onSuccess = { books ->
+                    if (books.isEmpty()) {
+                        BarcodeSearchResult.NotFound(
+                            isbn = cleanIsbn,
+                            message = "Buku dengan ISBN $cleanIsbn tidak ditemukan di Open Library."
+                        )
+                    } else {
+                        // Verifikasi kecocokan ISBN dari hasil pencarian
+                        val matchedBook = books.firstOrNull { isMatchingIsbn(it, cleanIsbn) }
+
+                        if (matchedBook == null) {
+                            BarcodeSearchResult.NotFound(
+                                isbn = cleanIsbn,
+                                message = "Buku dengan ISBN $cleanIsbn tidak cocok atau tidak ditemukan di Open Library."
+                            )
+                        } else {
+                            val detailResult = getBookDetail(matchedBook)
+                            val detail = detailResult.getOrElse {
+                                BookDetail(
+                                    key = matchedBook.key,
+                                    title = matchedBook.title ?: "Tanpa Judul",
+                                    authors = matchedBook.authors ?: emptyList(),
+                                    firstPublishYear = matchedBook.firstPublishYear,
+                                    editionCount = matchedBook.editionCount ?: 0,
+                                    coverUrl = matchedBook.coverUrl,
+                                    language = formatLanguageCodes(matchedBook.languages ?: emptyList()),
+                                    description = "Informasi sinopsis belum tersedia",
+                                    publishFormat = matchedBook.physicalFormats?.firstOrNull() ?: "Tidak tersedia"
+                                )
+                            }
+                            BarcodeSearchResult.Success(
+                                isbn = cleanIsbn,
+                                book = matchedBook,
+                                bookDetail = detail
+                            )
+                        }
+                    }
+                },
+                onFailure = { exception ->
+                    BarcodeSearchResult.Error(
+                        isbn = cleanIsbn,
+                        exception = exception
+                    )
+                }
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            BarcodeSearchResult.Error(
+                isbn = cleanIsbn,
+                exception = e
+            )
+        }
+    }
+
+    /**
+     * Memeriksa apakah buku dari API memiliki ISBN yang cocok dengan ISBN hasil scan (termasuk konversi ISBN-10 <-> ISBN-13).
+     */
+    private fun isMatchingIsbn(book: Book, cleanIsbn: String): Boolean {
+        val targetIsbns = mutableSetOf(cleanIsbn)
+        if (IsbnValidator.isValidIsbn13(cleanIsbn) && cleanIsbn.startsWith("978")) {
+            IsbnValidator.convertIsbn13To10(cleanIsbn)?.let { targetIsbns.add(it) }
+        } else if (IsbnValidator.isValidIsbn10(cleanIsbn)) {
+            IsbnValidator.convertIsbn10To13(cleanIsbn)?.let { targetIsbns.add(it) }
+        }
+
+        val bookIsbns = book.isbns?.map { IsbnValidator.normalize(it) } ?: emptyList()
+        return bookIsbns.isEmpty() || bookIsbns.any { it in targetIsbns }
     }
 
     /**
