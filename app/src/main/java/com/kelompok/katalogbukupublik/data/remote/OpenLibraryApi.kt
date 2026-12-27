@@ -15,6 +15,11 @@ interface OpenLibraryApi {
         @Query("q") query: String
     ): BookSearchResponse
 
+    @GET("search.json")
+    suspend fun searchBooksByIsbn(
+        @Query("isbn") isbn: String
+    ): BookSearchResponse
+
     @GET("{workPath}.json")
     suspend fun getWorkDetails(
         @Path(value = "workPath", encoded = true) workPath: String
