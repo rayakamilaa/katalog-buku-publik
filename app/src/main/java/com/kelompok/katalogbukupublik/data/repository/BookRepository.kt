@@ -256,41 +256,50 @@ class BookRepository {
         }
     }
 
+
     private fun resolveCoverUrl(
         book: Book,
         work: WorkResponse?,
         edition: EditionResponse?
     ): String? {
+
         // Prioritas 1: coverId dari Search API
         if (book.coverId != null && book.coverId > 0) {
             return "https://covers.openlibrary.org/b/id/${book.coverId}-L.jpg"
         }
+
         // Prioritas 2: coverId dari Work API
         val workCoverId = work?.covers?.firstOrNull { it > 0 }
         if (workCoverId != null) {
             return "https://covers.openlibrary.org/b/id/$workCoverId-L.jpg"
         }
+
         // Prioritas 3: coverId dari Edition API
         val editionCoverId = edition?.covers?.firstOrNull { it > 0 }
         if (editionCoverId != null) {
             return "https://covers.openlibrary.org/b/id/$editionCoverId-L.jpg"
         }
+
         // Prioritas 4: coverEditionKey dari Search API
         if (!book.coverEditionKey.isNullOrBlank()) {
             return "https://covers.openlibrary.org/b/olid/${book.coverEditionKey}-L.jpg"
         }
+
         // Prioritas 5: editionKeys pertama
         val firstEditionKey = book.editionKeys?.firstOrNull()
         if (!firstEditionKey.isNullOrBlank()) {
             return "https://covers.openlibrary.org/b/olid/$firstEditionKey-L.jpg"
         }
+
         // Prioritas 6: ISBN
         val firstIsbn = book.isbns?.firstOrNull()
         if (!firstIsbn.isNullOrBlank()) {
             return "https://covers.openlibrary.org/b/isbn/$firstIsbn-L.jpg"
         }
+
         return null
     }
+
 
     private fun formatLanguageCodes(codes: List<String>): String {
         if (codes.isEmpty()) return "Tidak tersedia"

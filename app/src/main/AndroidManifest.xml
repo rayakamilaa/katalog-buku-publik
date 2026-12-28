@@ -2,7 +2,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Izin internet untuk Open Library API -->
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Izin kamera untuk scan ISBN -->
+    <uses-permission android:name="android.permission.CAMERA" />
+
+    <!-- Kamera bersifat opsional agar aplikasi tetap bisa dibuka tanpa kamera -->
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
 
     <application
         android:allowBackup="true"
