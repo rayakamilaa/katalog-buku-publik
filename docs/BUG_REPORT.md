@@ -1,27 +1,28 @@
 # BUG REPORT – BIBLIO
 
-Catat setiap masalah yang benar-benar ditemukan selama pengujian. Jika belum ada bug, tulis `Belum ditemukan bug (pengujian masih berlangsung)`.
+Pencaatatan setiap masalah yang benar-benar ditemukan selama pengujian.
 
-## Template laporan bug
+## BUG-001 – Data Buku Tidak Ditemukan Setelah Pemindaian ISBN
 
-### BUG-001 – [Judul masalah]
-- **Tanggal ditemukan:** [tanggal]
-- **Skenario terkait:** [contoh: TC-07]
-- **Perangkat/Android:** [isi]
-- **Prasyarat:** [kondisi sebelum masalah terjadi]
+- **Tanggal ditemukan:** 28 Desember 2026
+- **Skenario terkait:** TC-07 – ISBN Search Result
+- **Perangkat/Android:** [Isi sesuai perangkat yang digunakan]
+- **Prasyarat:** Aplikasi BIBLIO telah terpasang dan fitur pemindaian ISBN dapat digunakan.
 - **Langkah reproduksi:**
-  1. [langkah 1]
-  2. [langkah 2]
-  3. [langkah 3]
-- **Hasil yang diharapkan:** [hasil]
-- **Hasil aktual:** [yang benar-benar terjadi]
-- **Tingkat dampak:** Rendah / Sedang / Tinggi
-- **Bukti:** [nama file screenshot atau rekaman]
-- **Status perbaikan:** Open / In Progress / Fixed / Retest
+  1. Buka aplikasi BIBLIO.
+  2. Masuk ke fitur pemindaian ISBN.
+  3. Arahkan kamera ke barcode buku.
+  4. Tunggu hingga ISBN berhasil terbaca dan proses pencarian data selesai.
+- **Hasil yang diharapkan:** Sistem menampilkan informasi buku berdasarkan ISBN yang berhasil dipindai.
+- **Hasil aktual:** Sistem berhasil membaca ISBN dari barcode, tetapi data buku tidak ditemukan. Aplikasi menampilkan pesan "Buku dengan ISBN ... tidak ditemukan".
+- **Tingkat dampak:** Sedang
+- **Bukti:** `screenshots/BUG-001-isbn-not-found.png`
+- **Status perbaikan:** Open
 
 ---
 
 ## Ringkasan bug
-| ID | Ringkasan | Skenario | Dampak | Status |
+
+| **ID** | **Ringkasan** | **Skenario** | **Dampak** | **Status** |
 |---|---|---|---|---|
-| - | Belum ada laporan bug | - | - | - |
+| BUG-001 | Data buku tidak ditemukan setelah ISBN berhasil dipindai | TC-07 | Sedang | Open |
