@@ -32,11 +32,11 @@ Hasil aktual kemudian dibandingkan dengan hasil yang diharapkan untuk mengetahui
 ### 4. Lingkungan Pengujian
 
 - **Nama aplikasi:** BIBLIO – Katalog Buku Publik
-- **Perangkat:** [Isi nama HP atau emulator]
-- **Versi Android:** [Isi versi Android]
+- **Perangkat:** HP vivo v2310
+- **Versi Android:** 15
 - **Tanggal pengujian:** 28 Desember 2026
-- **Versi/build aplikasi:** [Isi jika tersedia]
-- **Koneksi internet:** [Wi-Fi/Data Seluler]
+- **Versi/build aplikasi:** [1.0]
+- **Koneksi internet:** [Wi-Fi]
 
 ### 5. Hasil Pengujian
 
