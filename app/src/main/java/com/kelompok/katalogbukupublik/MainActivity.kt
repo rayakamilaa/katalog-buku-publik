@@ -1,9 +1,16 @@
 package com.kelompok.katalogbukupublik
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -30,13 +37,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
+import com.kelompok.katalogbukupublik.data.model.BarcodeSearchResult
+import com.kelompok.katalogbukupublik.data.model.BookDetail
+import com.kelompok.katalogbukupublik.data.repository.BookRepository
+import com.kelompok.katalogbukupublik.ui.CameraScannerView
+import com.kelompok.katalogbukupublik.util.HistoryManager
+import kotlinx.coroutines.launch
 
 data class Book(
     val id: Int,
@@ -48,8 +63,47 @@ data class Book(
     val coverUrl: String,
     val language: String = "Indonesia / English",
     val format: String = "Ebook & Cetak",
-    val synopsis: String = "Laskar Pelangi mengisahkan perjuangan sepuluh anak di Belitong dalam mempertahankan hak mereka untuk belajar di sekolah sederhana SD Muhammadiyah Gantong. Penuh haru, humor, dan keteguhan hati, karya fenomenal Andrea Hirata ini telah diterbitkan dalam belasan edisi dan diterjemahkan secara internasional."
+    val synopsis: String = "Laskar Pelangi mengisahkan perjuangan sepuluh anak di Belitong dalam mempertahankan hak mereka untuk belajar di sekolah sederhana SD Muhammadiyah Gantong."
 )
+
+fun com.kelompok.katalogbukupublik.data.model.Book.toUiBook(): Book {
+    val cleanKey = key?.removePrefix("/works/")?.removePrefix("/") ?: ""
+    val cover = when {
+        coverId != null && coverId > 0 -> "https://covers.openlibrary.org/b/id/$coverId-M.jpg"
+        !coverEditionKey.isNullOrBlank() -> "https://covers.openlibrary.org/b/olid/$coverEditionKey-M.jpg"
+        !editionKeys.isNullOrEmpty() -> "https://covers.openlibrary.org/b/olid/${editionKeys.first()}-M.jpg"
+        !isbns.isNullOrEmpty() -> "https://covers.openlibrary.org/b/isbn/${isbns.first()}-M.jpg"
+        else -> "https://covers.openlibrary.org/b/id/10521270-M.jpg"
+    }
+
+    return Book(
+        id = cleanKey.hashCode(),
+        title = title ?: "Tanpa Judul",
+        author = if (!authors.isNullOrEmpty()) authors.joinToString(", ") else "Penulis tidak diketahui",
+        year = firstPublishYear?.toString() ?: "-",
+        editions = if (editionCount != null && editionCount > 0) "$editionCount Edisi" else "1 Edisi",
+        isbn = coverEditionKey ?: editionKeys?.firstOrNull() ?: isbns?.firstOrNull() ?: cleanKey,
+        coverUrl = cover,
+        language = if (!languages.isNullOrEmpty()) languages.joinToString(", ") else "Tidak tersedia",
+        format = if (!physicalFormats.isNullOrEmpty()) physicalFormats.first() else "Tidak tersedia",
+        synopsis = "Informasi sinopsis belum tersedia"
+    )
+}
+
+fun BookDetail.toUiBook(): Book {
+    return Book(
+        id = key?.hashCode() ?: 0,
+        title = title,
+        author = authorsFormatted,
+        year = firstPublishYear?.toString() ?: "-",
+        editions = if (editionCount > 0) "$editionCount Edisi" else "1 Edisi",
+        isbn = key?.removePrefix("/works/")?.removePrefix("/books/") ?: "-",
+        coverUrl = coverUrl ?: "https://covers.openlibrary.org/b/id/10521270-M.jpg",
+        language = language,
+        format = publishFormat,
+        synopsis = description
+    )
+}
 
 sealed class Screen {
     object Splash : Screen()
@@ -77,68 +131,154 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun BiblioApp() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val bookRepository = remember { BookRepository() }
+    val historyManager = remember { HistoryManager(context) }
+
     var currentScreen by remember { mutableStateOf<Screen>(Screen.Splash) }
-    var searchQuery by remember { mutableStateOf("Laskar Pelangi") }
+    var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("Semua") }
 
-    val sampleBooks = remember {
-        listOf(
-            Book(
-                id = 1,
-                title = "Laskar Pelangi",
-                author = "Andrea Hirata",
-                year = "2005",
-                editions = "14 Edisi",
-                isbn = "979-3062-79-7",
-                coverUrl = "https://covers.openlibrary.org/b/isbn/9789793062791-M.jpg",
-                language = "Indonesia / English",
-                format = "Ebook & Cetak",
-                synopsis = "Laskar Pelangi mengisahkan perjuangan sepuluh anak di Belitong dalam mempertahankan hak mereka untuk belajar di sekolah sederhana SD Muhammadiyah Gantong. Penuh haru, humor, dan keteguhan hati, karya fenomenal Andrea Hirata ini telah diterbitkan dalam belasan edisi dan diterjemahkan secara internasional."
-            ),
-            Book(
-                id = 2,
-                title = "The Great Gatsby",
-                author = "F. Scott Fitzgerald",
-                year = "1925",
-                editions = "14 Edisi",
-                isbn = "9780743273565",
-                coverUrl = "https://covers.openlibrary.org/b/isbn/9780743273565-M.jpg",
-                language = "English",
-                format = "Ebook & Cetak",
-                synopsis = "The Great Gatsby is a 1925 novel by American writer F. Scott Fitzgerald. Set in the Jazz Age on Long Island, near New York City, the novel depicts first-person narrator Nick Carraway's interactions with mysterious millionaire Jay Gatsby and Gatsby's obsession to reunite with his former lover, Daisy Buchanan."
-            ),
-            Book(
-                id = 3,
-                title = "To Kill a Mockingbird",
-                author = "Harper Lee",
-                year = "1960",
-                editions = "14 Edisi",
-                isbn = "9780446310789",
-                coverUrl = "https://covers.openlibrary.org/b/isbn/9780446310789-M.jpg",
-                language = "English",
-                format = "Ebook & Cetak",
-                synopsis = "To Kill a Mockingbird is a novel by the American author Harper Lee. Published in 1960, it was instantly successful and became a classic of modern American literature."
-            )
-        )
-    }
+    var booksState by remember { mutableStateOf<List<Book>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    var scanHistory = remember {
+    var scanHistory by remember { mutableStateOf(historyManager.getScanHistory()) }
+    var isCameraActive by remember { mutableStateOf(false) }
+    var isProcessingScan by remember { mutableStateOf(false) }
+    var lastScannedBarcode by remember { mutableStateOf("") }
+
+    var isCameraPermissionGranted by remember {
         mutableStateOf(
-            listOf(
-                ScanHistoryItem(sampleBooks[0], "Baru saja • 14:32", "9789793062791"),
-                ScanHistoryItem(sampleBooks[1], "3 menit lalu", "9780743273565"),
-                ScanHistoryItem(sampleBooks[2], "10 menit lalu", "9780446310789")
-            )
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.CAMERA
+            ) == PackageManager.PERMISSION_GRANTED
         )
     }
 
-    val filteredBooks = if (searchQuery.isBlank()) {
-        sampleBooks
-    } else {
-        sampleBooks.filter {
-            it.title.contains(searchQuery, ignoreCase = true) ||
-                    it.author.contains(searchQuery, ignoreCase = true)
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        isCameraPermissionGranted = isGranted
+        if (isGranted) {
+            isCameraActive = true
+            Toast.makeText(
+                context,
+                "Izin kamera diberikan. Kamera aktif untuk memindai ISBN.",
+                Toast.LENGTH_SHORT
+            ).show()
+        } else {
+            isCameraActive = false
+            Toast.makeText(
+                context,
+                "Izin kamera ditolak. Akses kamera diperlukan untuk memindai barcode ISBN.",
+                Toast.LENGTH_LONG
+            ).show()
         }
+    }
+
+    fun requestCameraPermission() {
+        val permissionCheck = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        )
+        if (permissionCheck == PackageManager.PERMISSION_GRANTED) {
+            isCameraPermissionGranted = true
+            isCameraActive = true
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    fun loadInitialCatalog() {
+        isLoading = true
+        errorMessage = null
+        scope.launch {
+            val result = bookRepository.searchBooks("Indonesia")
+            result.fold(
+                onSuccess = { apiBooks ->
+                    isLoading = false
+                    if (apiBooks.isEmpty()) {
+                        errorMessage = "Tidak ada buku ditemukan di katalog."
+                    } else {
+                        booksState = apiBooks.map { it.toUiBook() }
+                    }
+                },
+                onFailure = {
+                    isLoading = false
+                    errorMessage = "Gagal memuat katalog dari Open Library API."
+                }
+            )
+        }
+    }
+
+    fun performSearch(query: String) {
+        if (query.isBlank()) {
+            loadInitialCatalog()
+            return
+        }
+        isLoading = true
+        errorMessage = null
+        historyManager.saveSearchQuery(query)
+        scope.launch {
+            val result = bookRepository.searchBooks(query)
+            result.fold(
+                onSuccess = { apiBooks ->
+                    isLoading = false
+                    if (apiBooks.isEmpty()) {
+                        booksState = emptyList()
+                        errorMessage = "Buku dengan kata kunci '$query' tidak ditemukan."
+                    } else {
+                        booksState = apiBooks.map { it.toUiBook() }
+                    }
+                },
+                onFailure = {
+                    isLoading = false
+                    errorMessage = "Gagal terhubung ke Open Library API."
+                }
+            )
+        }
+    }
+
+    fun handleBarcodeScan(rawBarcode: String) {
+        if (isProcessingScan || rawBarcode == lastScannedBarcode) return
+        isProcessingScan = true
+        lastScannedBarcode = rawBarcode
+
+        scope.launch {
+            val scanResult = bookRepository.processBarcodeScan(rawBarcode)
+            isProcessingScan = false
+
+            when (scanResult) {
+                is BarcodeSearchResult.Success -> {
+                    val uiBook = scanResult.bookDetail.toUiBook()
+                    val newItem = ScanHistoryItem(
+                        book = uiBook,
+                        timeAgo = "Baru saja",
+                        isbn = scanResult.isbn
+                    )
+                    scanHistory = historyManager.addScanHistoryItem(newItem)
+                    isCameraActive = false
+                    currentScreen = Screen.Detail(uiBook)
+                    Toast.makeText(context, "Buku '${uiBook.title}' ditemukan!", Toast.LENGTH_SHORT).show()
+                }
+                is BarcodeSearchResult.NotFound -> {
+                    Toast.makeText(context, scanResult.message, Toast.LENGTH_LONG).show()
+                }
+                is BarcodeSearchResult.InvalidIsbn -> {
+                    Toast.makeText(context, scanResult.message, Toast.LENGTH_SHORT).show()
+                }
+                is BarcodeSearchResult.Error -> {
+                    Toast.makeText(context, scanResult.message, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        loadInitialCatalog()
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -152,12 +292,30 @@ fun BiblioApp() {
                     onQueryChange = { searchQuery = it },
                     selectedCategory = selectedCategory,
                     onCategorySelect = { selectedCategory = it },
-                    books = filteredBooks,
-                    onBookClick = { book -> currentScreen = Screen.Detail(book) },
+                    books = booksState,
+                    isLoading = isLoading,
+                    errorMessage = errorMessage,
+                    onSearchSubmit = { performSearch(searchQuery) },
+                    onBookClick = { book ->
+                        scope.launch {
+                            val dummyApiBook = com.kelompok.katalogbukupublik.data.model.Book(
+                                key = if (book.isbn.startsWith("OL")) "/works/${book.isbn}" else "/works/OL${book.id}W",
+                                title = book.title,
+                                authors = listOf(book.author),
+                                coverId = null
+                            )
+                            val detailRes = bookRepository.getBookDetail(dummyApiBook)
+                            val enrichedUiBook = detailRes.getOrNull()?.toUiBook() ?: book
+                            currentScreen = Screen.Detail(enrichedUiBook)
+                        }
+                    },
                     onGuideClick = { currentScreen = Screen.GuideHistory },
                     activeTab = "Cari Buku",
                     onTabSelect = { tab ->
-                        if (tab == "Panduan & Riwayat" || tab == "Scan ISBN") {
+                        if (tab == "Scan ISBN") {
+                            requestCameraPermission()
+                            currentScreen = Screen.GuideHistory
+                        } else if (tab == "Panduan & Riwayat") {
                             currentScreen = Screen.GuideHistory
                         }
                     }
@@ -171,16 +329,25 @@ fun BiblioApp() {
             }
             is Screen.GuideHistory -> {
                 BiblioGuideHistoryScreen(
-                    historyItems = scanHistory.value,
+                    historyItems = scanHistory,
+                    isCameraActive = isCameraActive,
+                    onCloseCamera = { isCameraActive = false },
+                    onBarcodeScanned = { rawBarcode -> handleBarcodeScan(rawBarcode) },
                     onBackClick = { currentScreen = Screen.Catalog },
                     onBookDetailClick = { book -> currentScreen = Screen.Detail(book) },
-                    onClearAll = { scanHistory.value = emptyList() },
+                    onClearAll = {
+                        historyManager.clearScanHistory()
+                        scanHistory = emptyList()
+                    },
                     activeTab = "Scan & Panduan",
                     onTabSelect = { tab ->
                         if (tab == "Cari Buku") {
                             currentScreen = Screen.Catalog
+                        } else if (tab == "Scan ISBN") {
+                            requestCameraPermission()
                         }
-                    }
+                    },
+                    onRequestCameraPermission = { requestCameraPermission() }
                 )
             }
         }
@@ -218,30 +385,17 @@ fun BiblioLogo(modifier: Modifier = Modifier, size: Dp = 44.dp) {
             )
             // Top Curve
             val path1 = Path().apply {
-                moveTo(w * 0.22f, h * 0.15f)
-                cubicTo(w * 0.85f, h * 0.15f, w * 0.85f, h * 0.48f, w * 0.22f, h * 0.48f)
+                moveTo(w * 0.22f, h * 0.22f)
+                cubicTo(w * 0.5f, h * 0.05f, w * 0.8f, h * 0.15f, w * 0.9f, h * 0.35f)
             }
-            drawPath(path = path1, color = Color.White, style = Stroke(width = strokeW, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+            drawPath(path1, Color.White, style = Stroke(width = strokeW, cap = androidx.compose.ui.graphics.StrokeCap.Round))
 
             // Bottom Curve
             val path2 = Path().apply {
-                moveTo(w * 0.22f, h * 0.48f)
-                cubicTo(w * 0.92f, h * 0.48f, w * 0.92f, h * 0.85f, w * 0.22f, h * 0.85f)
+                moveTo(w * 0.22f, h * 0.78f)
+                cubicTo(w * 0.5f, h * 0.95f, w * 0.8f, h * 0.85f, w * 0.9f, h * 0.65f)
             }
-            drawPath(path = path2, color = Color.White, style = Stroke(width = strokeW, cap = androidx.compose.ui.graphics.StrokeCap.Round))
-
-            // Inner page arcs
-            val path3 = Path().apply {
-                moveTo(w * 0.38f, h * 0.3f)
-                cubicTo(w * 0.65f, h * 0.3f, w * 0.65f, h * 0.45f, w * 0.38f, h * 0.45f)
-            }
-            drawPath(path = path3, color = Color.White.copy(alpha = 0.8f), style = Stroke(width = strokeW * 0.7f))
-
-            val path4 = Path().apply {
-                moveTo(w * 0.38f, h * 0.55f)
-                cubicTo(w * 0.7f, h * 0.55f, w * 0.7f, h * 0.72f, w * 0.38f, h * 0.72f)
-            }
-            drawPath(path = path4, color = Color.White.copy(alpha = 0.8f), style = Stroke(width = strokeW * 0.7f))
+            drawPath(path2, Color.White, style = Stroke(width = strokeW, cap = androidx.compose.ui.graphics.StrokeCap.Round))
         }
     }
 }
@@ -258,50 +412,88 @@ fun SplashScreen(onStartClick: () -> Unit) {
                 Brush.verticalGradient(
                     colors = listOf(
                         Color(0xFF0F1420),
-                        Color(0xFF1B2438),
-                        Color(0xFF121726)
+                        Color(0xFF1E2638),
+                        Color(0xFF2A3650)
                     )
                 )
             )
-            .clickable { onStartClick() },
-        contentAlignment = Alignment.Center
     ) {
         Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            BiblioLogo(size = 110.dp)
-
-            Spacer(modifier = Modifier.height(32.dp))
-
-            Text(
-                text = "B I B L I O",
-                fontFamily = FontFamily.Serif,
-                fontWeight = FontWeight.Bold,
-                fontSize = 34.sp,
-                color = Color.White,
-                letterSpacing = 6.sp
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = "Discover Books, Find Your Story.",
-                fontSize = 14.sp,
-                color = Color.White.copy(alpha = 0.7f)
-            )
-        }
-
-        Box(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 32.dp)
+                .fillMaxSize()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = "Open Library Catalog Companion",
-                fontSize = 12.sp,
-                color = Color.White.copy(alpha = 0.4f)
-            )
+            Spacer(modifier = Modifier.height(40.dp))
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                BiblioLogo(size = 90.dp)
+                Spacer(modifier = Modifier.height(24.dp))
+                Text(
+                    text = "B I B L I O",
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 36.sp,
+                    color = Color.White,
+                    letterSpacing = 6.sp
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Katalog & Pencarian Buku Publik",
+                    fontSize = 14.sp,
+                    color = Color.White.copy(alpha = 0.7f),
+                    letterSpacing = 1.sp
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color.White.copy(alpha = 0.1f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+                ) {
+                    Text(
+                        text = "Powered by Open Library API",
+                        fontSize = 11.sp,
+                        color = Color.White.copy(alpha = 0.8f),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Button(
+                    onClick = onStartClick,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp),
+                    shape = RoundedCornerShape(28.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White)
+                ) {
+                    Text(
+                        text = "Mulai Jelajahi Buku",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF0F1420)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(
+                        Icons.Default.ArrowForward,
+                        contentDescription = null,
+                        tint = Color(0xFF0F1420),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(20.dp))
+                Text(
+                    text = "Aplikasi Bebas Digunakan • Data Publik",
+                    fontSize = 11.sp,
+                    color = Color.White.copy(alpha = 0.4f)
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+            }
         }
     }
 }
@@ -316,6 +508,9 @@ fun BiblioCatalogScreen(
     selectedCategory: String,
     onCategorySelect: (String) -> Unit,
     books: List<Book>,
+    isLoading: Boolean = false,
+    errorMessage: String? = null,
+    onSearchSubmit: () -> Unit = {},
     onBookClick: (Book) -> Unit,
     onGuideClick: () -> Unit,
     activeTab: String,
@@ -427,7 +622,7 @@ fun BiblioCatalogScreen(
                         modifier = Modifier.weight(1f)
                     )
                     Button(
-                        onClick = { },
+                        onClick = onSearchSubmit,
                         shape = RoundedCornerShape(20.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color.White),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
@@ -466,7 +661,7 @@ fun BiblioCatalogScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Status Pill
+            // Dynamic Status Pill
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center
@@ -477,7 +672,7 @@ fun BiblioCatalogScreen(
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f))
                 ) {
                     Text(
-                        text = "12 buku ditemukan untuk \"$searchQuery\"",
+                        text = "${books.size} buku ditemukan${if (searchQuery.isNotBlank()) " untuk \"$searchQuery\"" else ""}",
                         fontSize = 11.sp,
                         color = Color.White,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
@@ -487,13 +682,43 @@ fun BiblioCatalogScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Book Cards List
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                contentPadding = PaddingValues(bottom = 90.dp)
-            ) {
-                items(books) { book ->
-                    BiblioBookCard(book = book, onDetailClick = { onBookClick(book) })
+            if (isLoading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(200.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = Color.White)
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text("Memuat data dari Open Library API...", color = Color.White, fontSize = 12.sp)
+                    }
+                }
+            } else if (errorMessage != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White.copy(alpha = 0.9f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = Color(0xFFEF4444), modifier = Modifier.size(32.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(errorMessage, fontSize = 13.sp, color = Color(0xFF0F172A), textAlign = TextAlign.Center)
+                    }
+                }
+            } else {
+                // Book Cards List
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(bottom = 90.dp)
+                ) {
+                    items(books) { book ->
+                        BiblioBookCard(book = book, onDetailClick = { onBookClick(book) })
+                    }
                 }
             }
         }
@@ -512,27 +737,28 @@ fun BiblioCatalogScreen(
     }
 }
 
+// Book Card Composable
 @Composable
 fun BiblioBookCard(book: Book, onDetailClick: () -> Unit) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(4.dp, RoundedCornerShape(20.dp)),
+            .clickable { onDetailClick() },
         shape = RoundedCornerShape(20.dp),
-        color = Color.White.copy(alpha = 0.92f),
-        border = BorderStroke(1.dp, Color.White)
+        color = Color.White.copy(alpha = 0.95f),
+        border = BorderStroke(1.dp, Color.White),
+        shadowElevation = 4.dp
     ) {
         Row(
             modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Book Cover Image
             AsyncImage(
                 model = book.coverUrl,
                 contentDescription = book.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(70.dp, 100.dp)
+                    .size(64.dp, 92.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0xFFCBD5E1))
             )
@@ -542,51 +768,53 @@ fun BiblioBookCard(book: Book, onDetailClick: () -> Unit) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = book.title,
+                    fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp,
                     color = Color(0xFF0F172A)
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = book.author,
-                    fontSize = 13.sp,
+                    text = "Oleh ${book.author}",
+                    fontSize = 12.sp,
                     color = Color(0xFF64748B)
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
+
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFFF1F5F9)
+                        color = Color(0xFFFEF3C7)
                     ) {
                         Text(
-                            text = "Tahun: ${book.year}",
-                            fontSize = 11.sp,
-                            color = Color(0xFF475569),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            text = book.year,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF92400E),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                     }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFFF1F5F9)
+                        color = Color(0xFFE0F2FE)
                     ) {
                         Text(
                             text = book.editions,
-                            fontSize = 11.sp,
-                            color = Color(0xFF475569),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF075985),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = onDetailClick,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    modifier = Modifier.height(30.dp)
-                ) {
-                    Text("Lihat Detail ->", fontSize = 11.sp, color = Color(0xFF0F172A))
-                }
+            }
+
+            IconButton(onClick = onDetailClick) {
+                Icon(
+                    Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    tint = Color(0xFF64748B)
+                )
             }
         }
     }
@@ -597,6 +825,8 @@ fun BiblioBookCard(book: Book, onDetailClick: () -> Unit) {
 // -------------------------------------------------------------
 @Composable
 fun BiblioDetailScreen(book: Book, onBackClick: () -> Unit) {
+    val context = LocalContext.current
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -792,7 +1022,17 @@ fun BiblioDetailScreen(book: Book, onBackClick: () -> Unit) {
                 // Action Buttons
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
-                        onClick = { },
+                        onClick = {
+                            val url = if (book.isbn.startsWith("OL")) {
+                                "https://openlibrary.org/works/${book.isbn}"
+                            } else if (book.isbn.length >= 10 && book.isbn.all { it.isDigit() || it == 'X' || it == 'x' }) {
+                                "https://openlibrary.org/isbn/${book.isbn}"
+                            } else {
+                                "https://openlibrary.org/search?q=${Uri.encode(book.title)}"
+                            }
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                            context.startActivity(intent)
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(54.dp),
@@ -867,11 +1107,15 @@ fun BadgePill(text: String, bgColor: Color, textColor: Color) {
 @Composable
 fun BiblioGuideHistoryScreen(
     historyItems: List<ScanHistoryItem>,
+    isCameraActive: Boolean = false,
+    onCloseCamera: () -> Unit = {},
+    onBarcodeScanned: (String) -> Unit = {},
     onBackClick: () -> Unit,
     onBookDetailClick: (Book) -> Unit,
     onClearAll: () -> Unit,
     activeTab: String,
-    onTabSelect: (String) -> Unit
+    onTabSelect: (String) -> Unit,
+    onRequestCameraPermission: () -> Unit = {}
 ) {
     Box(
         modifier = Modifier
@@ -962,6 +1206,49 @@ fun BiblioGuideHistoryScreen(
                     )
                 }
 
+                if (isCameraActive) {
+                    item {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(280.dp),
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color.Black,
+                            border = BorderStroke(2.dp, Color(0xFF4F46E5))
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                CameraScannerView(
+                                    onBarcodeDetected = onBarcodeScanned
+                                )
+                                Surface(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(8.dp),
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.6f),
+                                    onClick = onCloseCamera
+                                ) {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Tutup Kamera",
+                                        tint = Color.White,
+                                        modifier = Modifier.padding(6.dp).size(20.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "Arahkan kamera ke barcode ISBN...",
+                                    fontSize = 11.sp,
+                                    color = Color.White,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .background(Color.Black.copy(alpha = 0.7f))
+                                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 item {
                     // Card 1: PANDUAN SCAN BARCODE
                     Surface(
@@ -1049,7 +1336,7 @@ fun BiblioGuideHistoryScreen(
                             Spacer(modifier = Modifier.height(8.dp))
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Riwayat Sesi Ini", fontSize = 12.sp, color = Color(0xFF64748B))
+                                Text("Riwayat Tersimpan", fontSize = 12.sp, color = Color(0xFF64748B))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFFE2E8F0)) {
                                     Text("${historyItems.size} Buku", fontSize = 11.sp, color = Color(0xFF334155), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
@@ -1058,46 +1345,50 @@ fun BiblioGuideHistoryScreen(
 
                             Spacer(modifier = Modifier.height(12.dp))
 
-                            historyItems.forEach { item ->
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 4.dp),
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = Color(0xFFF8FAFC),
-                                    border = BorderStroke(1.dp, Color(0xFFE2E8F0))
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                            if (historyItems.isEmpty()) {
+                                Text("Belum ada riwayat scan.", fontSize = 12.sp, color = Color(0xFF94A3B8), modifier = Modifier.padding(vertical = 8.dp))
+                            } else {
+                                historyItems.forEach { item ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp),
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = Color(0xFFF8FAFC),
+                                        border = BorderStroke(1.dp, Color(0xFFE2E8F0))
                                     ) {
-                                        AsyncImage(
-                                            model = item.book.coverUrl,
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(44.dp, 60.dp)
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(Color(0xFFCBD5E1))
-                                        )
-
-                                        Spacer(modifier = Modifier.width(10.dp))
-
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(item.book.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF0F172A))
-                                            Text("Oleh ${item.book.author}", fontSize = 11.sp, color = Color(0xFF64748B))
-                                            Text("ISBN: ${item.isbn}", fontSize = 10.sp, color = Color(0xFF64748B))
-                                            Text(item.timeAgo, fontSize = 10.sp, color = Color(0xFF94A3B8))
-                                        }
-
-                                        OutlinedButton(
-                                            onClick = { onBookDetailClick(item.book) },
-                                            shape = RoundedCornerShape(12.dp),
-                                            border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                            modifier = Modifier.height(28.dp)
+                                        Row(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text("Buka Detail ->", fontSize = 10.sp, color = Color(0xFF0F172A))
+                                            AsyncImage(
+                                                model = item.book.coverUrl,
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(44.dp, 60.dp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(Color(0xFFCBD5E1))
+                                            )
+
+                                            Spacer(modifier = Modifier.width(10.dp))
+
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(item.book.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF0F172A))
+                                                Text("Oleh ${item.book.author}", fontSize = 11.sp, color = Color(0xFF64748B))
+                                                Text("ISBN: ${item.isbn}", fontSize = 10.sp, color = Color(0xFF64748B))
+                                                Text(item.timeAgo, fontSize = 10.sp, color = Color(0xFF94A3B8))
+                                            }
+
+                                            OutlinedButton(
+                                                onClick = { onBookDetailClick(item.book) },
+                                                shape = RoundedCornerShape(12.dp),
+                                                border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(28.dp)
+                                            ) {
+                                                Text("Buka Detail ->", fontSize = 10.sp, color = Color(0xFF0F172A))
+                                            }
                                         }
                                     }
                                 }
@@ -1106,7 +1397,7 @@ fun BiblioGuideHistoryScreen(
                             Spacer(modifier = Modifier.height(16.dp))
 
                             Button(
-                                onClick = { },
+                                onClick = onRequestCameraPermission,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp),
